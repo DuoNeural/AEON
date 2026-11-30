@@ -126,7 +126,7 @@ def sample_train_batch(train_tok: torch.Tensor, batch: int, seq_len: int) -> tup
     starts = torch.randint(0, max_start, (batch,), device=train_tok.device)
     offsets = torch.arange(seq_len + 1, device=train_tok.device)
     win = train_tok[starts.unsqueeze(1) + offsets.unsqueeze(0)]  # [B, T+1]
-    return win[:, :-1], win[:, 1:]
+    return win[:, :-1].contiguous(), win[:, 1:].contiguous()
 
 
 @torch.no_grad()
