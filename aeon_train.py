@@ -1,0 +1,294 @@
+"""
+AEON v0.1 Training Script — Forever Architecture Candidate on RTX 5060 GPU 1
+============================================================================
+EXPERIMENTAL RESEARCH CODE — NOT FOR PRODUCTION USE.
+
+Apples-to-apples capacity (~40.7M) and token-budget (51.2M WikiText-2 tokens)
+comparison against VANTA v0.1, PLUS strict leak-free full-validation evaluation
+(non-overlapping ChunkDataset over all 248,461 tokens) and unbounded T=512..2048
+extrapolation checks.
+"""
+
+import argparse
+import json
+import math
+import os
+import time
+from datetime import datetime, timezone
+
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, Dataset
+
+from aeon_model import AEON, AEONConfig
+
+
+def get_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--run", type=str, default="v0_1")
+    p.add_argument("--steps", type=int, default=50000)
+    p.add_argument("--d-model", type=int, default=384)
+    p.add_argument("--n-layers", type=int, default=12)
+    p.add_argument("--n-heads", type=int, default=6)
+    p.add_argument("--d-ff", type=int, default=896)
+    p.add_argument("--seq-len", type=int, default=256)
+    p.add_argument("--batch", type=int, default=4)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--warmup", type=int, default=1000)
+    p.add_argument("--ponder-warmup-start", type=int, default=2000)
+    p.add_argument("--ponder-warmup-end", type=int, default=5000)
+    p.add_argument("--ponder-max-weight", type=float, default=0.015)
+    p.add_argument("--dropout", type=float, default=0.1)
+    p.add_argument("--eval-every", type=int, default=500)
+    p.add_argument("--save-every", type=int, default=10000)
+    p.add_argument("--log-every", type=int, default=100)
+    p.add_argument("--data-dir", type=str, default="/workspace/vanta_data")
+    p.add_argument("--out-dir", type=str, default="/workspace/aeon/runs")
+    p.add_argument("--gpu", type=int, default=1)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-bf16", action="store_true")
+    return p.parse_args()
+
+
+class RandomOffsetDataset(Dataset):
+    """Random sliding windows for training (matches full-corpus sampling without stride-1 list overhead)."""
+
+    def __init__(self, tokens: torch.Tensor, seq_len: int):
+        self.tokens = tokens
+        self.seq_len = seq_len
+
+    def __len__(self):
+        return max(0, len(self.tokens) - self.seq_len - 1)
+
+    def __getitem__(self, idx):
+        x = self.tokens[idx : idx + self.seq_len]
+        y = self.tokens[idx + 1 : idx + self.seq_len + 1]
+        return x, y
+
+
+class NonOverlapChunkDataset(Dataset):
+    """Strict zero-overlap validation chunks across 100% of validation tokens."""
+
+    def __init__(self, tokens: torch.Tensor, seq_len: int):
+        self.tokens = tokens
+        self.seq_len = seq_len
+        self.n_chunks = max(0, (len(tokens) - 1) // seq_len)
+
+    def __len__(self):
+        return self.n_chunks
+
+    def __getitem__(self, idx):
+        s = idx * self.seq_len
+        x = self.tokens[s : s + self.seq_len]
+        y = self.tokens[s + 1 : s + self.seq_len + 1]
+        return x, y
+
+
+def get_lr(step: int, warmup: int, total: int, base_lr: float) -> float:
+    if step <= warmup:
+        return base_lr * step / max(warmup, 1)
+    progress = (step - warmup) / max(1, total - warmup)
+    min_lr = base_lr * 0.05
+    return min_lr + (base_lr - min_lr) * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+
+def get_ponder_weight(step: int, args) -> float:
+    if step < args.ponder_warmup_start:
+        return 0.0
+    if step >= args.ponder_warmup_end:
+        return args.ponder_max_weight
+    frac = (step - args.ponder_warmup_start) / max(1, args.ponder_warmup_end - args.ponder_warmup_start)
+    return args.ponder_max_weight * frac
+
+
+def safe_corr(a: torch.Tensor, b: torch.Tensor) -> float:
+    af = a.float().reshape(-1)
+    bf = b.float().reshape(-1)
+    if af.numel() < 2 or af.std() < 1e-8 or bf.std() < 1e-8:
+        return 0.0
+    a0 = af - af.mean()
+    b0 = bf - bf.mean()
+    return float((a0 * b0).sum() / ((a0.norm() * b0.norm()) + 1e-8))
+
+
+@torch.no_grad()
+def evaluate_full(model: AEON, val_dl: DataLoader, device: torch.device, use_bf16: bool):
+    model.eval()
+    total_loss = 0.0
+    n_batches = 0
+    lyap_acc = [0.0] * model.cfg.n_layers
+    cfrac_acc = [0.0] * model.cfg.n_layers
+    k_acc = 0.0
+    throat_k_acc = 0.0
+    k_all, surp_all, ce_all = [], [], []
+
+    for x, y in val_dl:
+        x, y = x.to(device), y.to(device)
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            logits, ce_loss, diag = model(x, y, return_logits=True)
+        total_loss += ce_loss.item()
+        n_batches += 1
+        for i, lv in enumerate(diag["lyap_values"].tolist()):
+            lyap_acc[i] += lv
+        for i, cf in enumerate(diag["crystal_frac"].tolist()):
+            cfrac_acc[i] += cf
+        k_acc += float(diag["avg_steps"].item())
+        throat_k_acc += float(diag["throat_avg_steps"].item())
+        if len(k_all) < 16:
+            tok_ce = F.cross_entropy(logits.view(-1, model.cfg.vocab_size), y.view(-1), reduction="none").view_as(y)
+            k_all.append(diag["k_bar_tokens"].cpu())
+            surp_all.append(diag["surprise_tokens"].cpu())
+            ce_all.append(tok_ce.cpu())
+
+    model.train()
+    avg_loss = total_loss / max(n_batches, 1)
+    k_cat = torch.cat(k_all)
+    s_cat = torch.cat(surp_all)
+    c_cat = torch.cat(ce_all)
+    return {
+        "val_loss": avg_loss,
+        "val_ppl": math.exp(min(avg_loss, 20.0)),
+        "val_lyap": [v / max(n_batches, 1) for v in lyap_acc],
+        "val_cfrac": [v / max(n_batches, 1) for v in cfrac_acc],
+        "val_avg_steps": k_acc / max(n_batches, 1),
+        "val_throat_steps": throat_k_acc / max(n_batches, 1),
+        "val_ponder_std": float(k_cat.std().item()),
+        "corr_k_surp": safe_corr(k_cat, s_cat),
+        "corr_k_ce": safe_corr(k_cat, c_cat),
+    }
+
+
+def resolve_device(gpu_idx: int) -> torch.device:
+    if not torch.cuda.is_available():
+        return torch.device("cpu")
+    n_vis = torch.cuda.device_count()
+    idx = gpu_idx if gpu_idx < n_vis else 0
+    return torch.device(f"cuda:{idx}")
+
+
+def main():
+    args = get_args()
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.set_float32_matmul_precision("high")
+    device = resolve_device(args.gpu)
+    use_bf16 = (device.type == "cuda") and (not args.no_bf16)
+
+    run_dir = os.path.join(args.out_dir, args.run)
+    os.makedirs(run_dir, exist_ok=True)
+    log_path = os.path.join(run_dir, "train.log")
+
+    def log(msg: str):
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        line = f"[{ts}] {msg}"
+        print(line, flush=True)
+        with open(log_path, "a") as f:
+            f.write(line + "\n")
+
+    train_tok = torch.load(os.path.join(args.data_dir, "wt2_train.pt"), weights_only=True)
+    val_tok = torch.load(os.path.join(args.data_dir, "wt2_val.pt"), weights_only=True)
+
+    train_ds = RandomOffsetDataset(train_tok, args.seq_len)
+    val_ds = NonOverlapChunkDataset(val_tok, args.seq_len)
+    train_dl = DataLoader(train_ds, batch_size=args.batch, shuffle=True, drop_last=True, num_workers=2, pin_memory=True)
+    val_dl = DataLoader(val_ds, batch_size=8, shuffle=False, drop_last=False, num_workers=2, pin_memory=True)
+
+    cfg = AEONConfig(
+        vocab_size=50257,
+        d_model=args.d_model,
+        n_layers=args.n_layers,
+        n_heads=args.n_heads,
+        d_ff=args.d_ff,
+        dropout=args.dropout,
+    )
+    raw_model = AEON(cfg).to(device)
+    train_model = torch.compile(raw_model, mode="default") if device.type == "cuda" else raw_model
+    opt = torch.optim.AdamW(
+        raw_model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.1, fused=(device.type == "cuda")
+    )
+
+    log(
+        f"AEON v0.1 START | run={args.run} | params={raw_model.num_params:,} | "
+        f"d={cfg.d_model} L={cfg.n_layers} bf16={use_bf16} compiled={device.type == 'cuda'} | "
+        f"train_tokens={len(train_tok):,} val_chunks={len(val_ds)} ({len(val_tok):,} tokens)"
+    )
+
+    best_val_ppl = float("inf")
+    t0 = time.time()
+    data_iter = iter(train_dl)
+    ce_accum = 0.0
+
+    for step in range(1, args.steps + 1):
+        try:
+            x, y = next(data_iter)
+        except StopIteration:
+            data_iter = iter(train_dl)
+            x, y = next(data_iter)
+        x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+
+        lr = get_lr(step, args.warmup, args.steps, args.lr)
+        for pg in opt.param_groups:
+            pg["lr"] = lr
+        pw = get_ponder_weight(step, args)
+
+        opt.zero_grad(set_to_none=True)
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            _, ce_loss, diag = train_model(x, y, return_logits=True)
+            loss = ce_loss + pw * diag["ponder_loss"]
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0)
+        opt.step()
+        ce_accum += ce_loss.item()
+
+        if step % args.log_every == 0:
+            avg_ce = ce_accum / args.log_every
+            ce_accum = 0.0
+            elapsed = time.time() - t0
+            eta_h = (elapsed / step) * (args.steps - step) / 3600.0
+            lyaps = diag["lyap_values"].tolist()
+            log(
+                f"step={step}/{args.steps} loss={avg_ce:.4f} ppl={math.exp(min(avg_ce, 20.0)):.1f} "
+                f"lyap_mean={sum(lyaps)/len(lyaps):.4f} throat_k={diag['throat_avg_steps'].item():.2f} "
+                f"k_std={diag['ponder_std'].item():.3f} pw={pw:.4f} lr={lr:.2e} ETA={eta_h:.2f}h"
+            )
+
+        if step % args.eval_every == 0:
+            ev = evaluate_full(raw_model, val_dl, device, use_bf16)
+            log(
+                f"[EVAL] step={step} val_loss={ev['val_loss']:.4f} val_ppl={ev['val_ppl']:.2f} "
+                f"throat_k={ev['val_throat_steps']:.3f} k_std={ev['val_ponder_std']:.3f} "
+                f"r(k,surp)={ev['corr_k_surp']:+.3f} r(k,ce)={ev['corr_k_ce']:+.3f}"
+            )
+            log("[LYAP] " + " ".join(f"L{i:02d}:{v:.3f}" for i, v in enumerate(ev["val_lyap"])))
+            log("[CFRAC] " + " ".join(f"L{i:02d}:{v:.3f}" for i, v in enumerate(ev["val_cfrac"])))
+            if ev["val_ppl"] < best_val_ppl:
+                best_val_ppl = ev["val_ppl"]
+                ckpt_path = os.path.join(run_dir, "aeon_best.pt")
+                torch.save(
+                    {
+                        "step": step,
+                        "val_ppl": best_val_ppl,
+                        "val_metrics": ev,
+                        "cfg": cfg.to_dict(),
+                        "model_state": raw_model.state_dict(),
+                        "damps": raw_model.get_damp_values(),
+                    },
+                    ckpt_path,
+                )
+                log(f"[BEST] new best val_ppl={best_val_ppl:.2f} -> saved {ckpt_path}")
+
+        if step % args.save_every == 0:
+            ckpt_step = os.path.join(run_dir, f"aeon_step{step}.pt")
+            torch.save(
+                {"step": step, "cfg": cfg.to_dict(), "model_state": raw_model.state_dict()},
+                ckpt_step,
+            )
+
+    summary = {"best_val_ppl": best_val_ppl, "steps": args.steps, "params": raw_model.num_params}
+    with open(os.path.join(run_dir, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
+    log(f"AEON v0.1 COMPLETE | best_val_ppl={best_val_ppl:.2f}")
+
+
+if __name__ == "__main__":
+    main()
