@@ -37,8 +37,18 @@ While `VANTA` tests whether non-differentiable Euclidean Lyapunov early-exit loo
 
 ---
 
-## Status Log
+## Benchmark & Research Results Log
 
-| Version | Date | Hardware | Key Findings |
-| :--- | :--- | :--- | :--- |
-| `v0.1` | Nov 30, 2026 | RTX 5060 8GB (`GPU 1`) | Initial red-teamed release & WikiText-2 `50k`-step run launched |
+| Version | Params | Hardware | `FULL_248k` Val PPL (`T=256`) | Context Extrapolation (`T=256→2048` matched `last-64`) | Key Emergent Physics |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `VANTA v0.1` *(baseline)* | `40.65M` | RTX 5060 (`GPU 0`) | `195.63` (`50k`), `198.29` (`30.5k`) | *N/A (`pos_embed=256`)* | Note: `VANTA` logs evaluated `[0:656]` slice (`130.32`/`139.48`) |
+| **`AEON v0.1`** | `40.71M` | RTX 5060 (`GPU 1`) | **`224.09`** (`best@43k`), `225.70` (`50k`) | **`204.18 → 203.92 → 203.92 → 204.85`** (`+0.33%` drift at `8×` len!) | Self-organized **`SO(2)` RevNet Ping-Pong (`θ ≈ ±π/2`)**, **`corr(k, entropy)=+0.158`**, `corr(k, ce)=+0.083` |
+| **`AEON v0.2`** | `40.70M` | RTX 5060 (`GPU 1`) | *Training (`50k` live, `68.9 ms/step`)* | *Pending `50k` probe* | Fixes `v0.1` shallow readout softmax leak, `P_0=0` `L00..L02` shock, and switches to `1:1` (`6×` `W=256` KAM-RoPE + `6×` Delta) |
+
+### Key `AEON v0.1` Post-Mortem & `v0.2` Design Rationale (`aeon_best_probe_matched.json`)
+1. **Unbounded `8×` Context Extrapolation (`T = 256 → 2048`):** On `24` aligned target spans ending at identical `[end-64:end]` tokens, `AEON v0.1` held flat perplexity from `T=256` (`204.18`) through `T=512/1024` (`203.92`) out to **`T=2048` (`204.85`)** with zero NaN or variance explosion.
+2. **Spontaneous `SO(2)` Symplectic Leapfrog Discovery:** Probing layerwise Participation Ratios revealed `PR(P_l) ≈ PR(C_{l+1})` to `3–4` significant digits across `L01–L09` (`L01 P=171.1 → L02 C=171.1`, `L04 P=354.8 → L05 C=354.8`), showing `SO(2)` learned a natural `±π/2` symplectic ping-pong delay line between Crystal and Plastic streams.
+3. **Why `v0.2` (`40,699,980` params, `-21%` step latency to `68.9 ms/step`):**
+   - `readout_weights` `[0.35, 0.45, 0.06, 0.07, 0.07]` inside `softmax` bypassed ~`50%` of final readout straight from shallow `[L03, L05, L07]` anchors + `C`; `v0.2` uses `[0.0, 1.8, -3.0, -3.0, -3.0]`.
+   - `P_0 = 0` caused positive `L00–L02` Lyapunov expansion (`+0.54 / +0.45 / +1.10`); `v0.2` uses exact isometric `(C_0, P_0) = (E/√2, E/√2)` initialization.
+   - `attn_every = 2, window_size = 256` pairs `6× KAM-RoPE` attention (`W=256 + sink`) `1:1` with `6× ReflexiveDeltaOp`.

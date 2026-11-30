@@ -31,6 +31,11 @@ def get_args():
     p.add_argument("--n-layers", type=int, default=12)
     p.add_argument("--n-heads", type=int, default=6)
     p.add_argument("--d-ff", type=int, default=896)
+    p.add_argument("--attn-every", type=int, default=3)
+    p.add_argument("--window-size", type=int, default=128)
+    p.add_argument("--sym-init", action="store_true")
+    p.add_argument("--deep-readout", action="store_true")
+    p.add_argument("--resid-n-layers", action="store_true")
     p.add_argument("--seq-len", type=int, default=256)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -199,6 +204,11 @@ def main():
         n_layers=args.n_layers,
         n_heads=args.n_heads,
         d_ff=args.d_ff,
+        attn_every=args.attn_every,
+        window_size=args.window_size,
+        sym_init=args.sym_init,
+        deep_readout_init=args.deep_readout,
+        resid_n_layers_init=args.resid_n_layers,
         dropout=args.dropout,
     )
     raw_model = AEON(cfg).to(device)
@@ -208,8 +218,9 @@ def main():
     )
 
     log(
-        f"AEON v0.1 START | run={args.run} | params={raw_model.num_params:,} | "
-        f"d={cfg.d_model} L={cfg.n_layers} bf16={use_bf16} compiled={device.type == 'cuda'} | "
+        f"AEON START | run={args.run} | params={raw_model.num_params:,} | "
+        f"d={cfg.d_model} L={cfg.n_layers} attn_every={cfg.attn_every} W={cfg.window_size} "
+        f"sym={cfg.sym_init} deep_ro={cfg.deep_readout_init} bf16={use_bf16} | "
         f"train_tokens={len(train_tok):,} val_chunks={len(val_ds)} ({len(val_tok):,} tokens)"
     )
 

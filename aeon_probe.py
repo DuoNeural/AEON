@@ -119,15 +119,16 @@ def probe_aeon(args):
             "soliton": is_sol,
         })
 
-    # 3. Context Length Extrapolation (T = 256 -> 512 -> 1024 -> 2048), last-64 token PPL
+    # 3. Matched-Target Context Length Extrapolation (T = 256 -> 512 -> 1024 -> 2048)
+    # Evaluates the exact same 64 target tokens at the end of each anchor span to isolate context scaling cleanly.
     extrap = {}
+    anchor_ends = [2048 * (w + 1) for w in range(min(24, (len(val_tok) - 2) // 2048))]
     for T in (256, 512, 1024, 2048):
-        n_w = min(16, max(1, (len(val_tok) - 1) // T))
         ce_last64, n_toks = 0.0, 0
-        for w in range(n_w):
-            s = w * T
-            xw = val_tok[s : s + T].unsqueeze(0).to(dev)
-            yw = val_tok[s + 1 : s + T + 1].unsqueeze(0).to(dev)
+        for end in anchor_ends:
+            s = end - T
+            xw = val_tok[s : end].unsqueeze(0).to(dev)
+            yw = val_tok[s + 1 : end + 1].unsqueeze(0).to(dev)
             with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 logits_w, _, _ = model(xw, return_logits=True)
             l64 = F.cross_entropy(logits_w[:, -64:].reshape(-1, cfg.vocab_size), yw[:, -64:].reshape(-1), reduction="sum")

@@ -72,6 +72,10 @@ class AEONConfig:
         lyap_target: float = -2.0,    # smooth log-contraction pivot for halting logit
         ponder_min_budget: float = 1.35,
         ponder_max_budget: float = 1.85,
+        # v0.2 structural upgrades (default False preserves v0.1 checkpoint compatibility)
+        sym_init: bool = False,
+        deep_readout_init: bool = False,
+        resid_n_layers_init: bool = False,
         # Readout
         ce_chunk_size: int = 1024,
     ):
@@ -96,6 +100,9 @@ class AEONConfig:
         self.lyap_target = lyap_target
         self.ponder_min_budget = ponder_min_budget
         self.ponder_max_budget = ponder_max_budget
+        self.sym_init = sym_init
+        self.deep_readout_init = deep_readout_init
+        self.resid_n_layers_init = resid_n_layers_init
         self.ce_chunk_size = ce_chunk_size
 
     def to_dict(self) -> Dict:
@@ -635,13 +642,14 @@ class AEON(nn.Module):
         self.norm_c_out = RMSNorm(D)
         self.norm_p_out = RMSNorm(D)
         self.norm_tri = RMSNorm(D)
-        self.readout_weights = nn.Parameter(torch.tensor([0.35, 0.45, 0.06, 0.07, 0.07]).view(5, 1).repeat(1, D))
+        init_rw = [0.0, 1.8, -3.0, -3.0, -3.0] if cfg.deep_readout_init else [0.35, 0.45, 0.06, 0.07, 0.07]
+        self.readout_weights = nn.Parameter(torch.tensor(init_rw).view(5, 1).repeat(1, D))
         self.norm_out = RMSNorm(D)
 
         self._init_weights()
 
     def _init_weights(self):
-        eff_depth = sum(l.inner_steps for l in self.layers)
+        eff_depth = self.cfg.n_layers if self.cfg.resid_n_layers_init else sum(l.inner_steps for l in self.layers)
         resid_std = 0.02 / math.sqrt(2.0 * max(eff_depth, 1))
         for name, m in self.named_modules():
             if isinstance(m, nn.Linear):
@@ -654,8 +662,14 @@ class AEON(nn.Module):
 
     def forward_features(self, tokens: torch.Tensor) -> Tuple[torch.Tensor, Dict]:
         B, T = tokens.shape
-        C = self.drop(self.embed(tokens))
-        P = torch.zeros_like(C)
+        emb = self.drop(self.embed(tokens))
+        if self.cfg.sym_init:
+            scale = 1.0 / math.sqrt(2.0)
+            C = emb * scale
+            P = emb * scale
+        else:
+            C = emb
+            P = torch.zeros_like(emb)
         e_prev = torch.zeros(B, T, 1, device=tokens.device, dtype=C.dtype)
 
         tri_snaps: Dict[int, torch.Tensor] = {}
