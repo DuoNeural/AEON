@@ -55,6 +55,8 @@ def get_args():
     p.add_argument("--gpu", type=int, default=1)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-bf16", action="store_true")
+    p.add_argument("--resume", type=str, default=None)
+    p.add_argument("--reheat-steps", type=int, default=300)
     return p.parse_args()
 
 
@@ -119,29 +121,45 @@ def safe_corr(a: torch.Tensor, b: torch.Tensor) -> float:
     return float((a0 * b0).sum() / ((a0.norm() * b0.norm()) + 1e-8))
 
 
+def sample_train_batch(train_tok: torch.Tensor, batch: int, seq_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+    max_start = train_tok.numel() - seq_len - 1
+    starts = torch.randint(0, max_start, (batch,), device=train_tok.device)
+    offsets = torch.arange(seq_len + 1, device=train_tok.device)
+    win = train_tok[starts.unsqueeze(1) + offsets.unsqueeze(0)]  # [B, T+1]
+    return win[:, :-1], win[:, 1:]
+
+
 @torch.no_grad()
-def evaluate_full(model: AEON, val_dl: DataLoader, device: torch.device, use_bf16: bool):
+def evaluate_full(model: AEON, val_tok: torch.Tensor, seq_len: int, use_bf16: bool, eval_batch: int = 8):
     model.eval()
+    n_chunks = max(0, (val_tok.numel() - 1) // seq_len)
     total_loss = 0.0
-    n_batches = 0
+    total_chunks = 0
     lyap_acc = [0.0] * model.cfg.n_layers
     cfrac_acc = [0.0] * model.cfg.n_layers
     k_acc = 0.0
     throat_k_acc = 0.0
     k_all, surp_all, ce_all = [], [], []
 
-    for x, y in val_dl:
-        x, y = x.to(device), y.to(device)
+    usable = val_tok[: n_chunks * seq_len + 1]
+    x_all = usable[:-1].view(n_chunks, seq_len)
+    y_all = usable[1:].view(n_chunks, seq_len)
+
+    for start in range(0, n_chunks, eval_batch):
+        end = min(start + eval_batch, n_chunks)
+        x = x_all[start:end]
+        y = y_all[start:end]
+        bsz = end - start
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
             logits, ce_loss, diag = model(x, y, return_logits=True)
-        total_loss += ce_loss.item()
-        n_batches += 1
+        total_loss += ce_loss.item() * bsz
+        total_chunks += bsz
         for i, lv in enumerate(diag["lyap_values"].tolist()):
-            lyap_acc[i] += lv
+            lyap_acc[i] += lv * bsz
         for i, cf in enumerate(diag["crystal_frac"].tolist()):
-            cfrac_acc[i] += cf
-        k_acc += float(diag["avg_steps"].item())
-        throat_k_acc += float(diag["throat_avg_steps"].item())
+            cfrac_acc[i] += cf * bsz
+        k_acc += float(diag["avg_steps"].item()) * bsz
+        throat_k_acc += float(diag["throat_avg_steps"].item()) * bsz
         if len(k_all) < 16:
             tok_ce = F.cross_entropy(logits.view(-1, model.cfg.vocab_size), y.view(-1), reduction="none").view_as(y)
             k_all.append(diag["k_bar_tokens"].cpu())
@@ -149,17 +167,17 @@ def evaluate_full(model: AEON, val_dl: DataLoader, device: torch.device, use_bf1
             ce_all.append(tok_ce.cpu())
 
     model.train()
-    avg_loss = total_loss / max(n_batches, 1)
+    avg_loss = total_loss / max(total_chunks, 1)
     k_cat = torch.cat(k_all)
     s_cat = torch.cat(surp_all)
     c_cat = torch.cat(ce_all)
     return {
         "val_loss": avg_loss,
         "val_ppl": math.exp(min(avg_loss, 20.0)),
-        "val_lyap": [v / max(n_batches, 1) for v in lyap_acc],
-        "val_cfrac": [v / max(n_batches, 1) for v in cfrac_acc],
-        "val_avg_steps": k_acc / max(n_batches, 1),
-        "val_throat_steps": throat_k_acc / max(n_batches, 1),
+        "val_lyap": [v / max(total_chunks, 1) for v in lyap_acc],
+        "val_cfrac": [v / max(total_chunks, 1) for v in cfrac_acc],
+        "val_avg_steps": k_acc / max(total_chunks, 1),
+        "val_throat_steps": throat_k_acc / max(total_chunks, 1),
         "val_ponder_std": float(k_cat.std().item()),
         "corr_k_surp": safe_corr(k_cat, s_cat),
         "corr_k_ce": safe_corr(k_cat, c_cat),
@@ -193,13 +211,10 @@ def main():
         with open(log_path, "a") as f:
             f.write(line + "\n")
 
-    train_tok = torch.load(os.path.join(args.data_dir, "wt2_train.pt"), weights_only=True)
-    val_tok = torch.load(os.path.join(args.data_dir, "wt2_val.pt"), weights_only=True)
-
-    train_ds = RandomOffsetDataset(train_tok, args.seq_len)
-    val_ds = NonOverlapChunkDataset(val_tok, args.seq_len)
-    train_dl = DataLoader(train_ds, batch_size=args.batch, shuffle=True, drop_last=True, num_workers=2, pin_memory=True)
-    val_dl = DataLoader(val_ds, batch_size=8, shuffle=False, drop_last=False, num_workers=2, pin_memory=True)
+    os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "4")
+    train_tok = torch.load(os.path.join(args.data_dir, "wt2_train.pt"), weights_only=True).to(device)
+    val_tok = torch.load(os.path.join(args.data_dir, "wt2_val.pt"), weights_only=True).to(device)
+    n_val_chunks = max(0, (val_tok.numel() - 1) // args.seq_len)
 
     cfg = AEONConfig(
         vocab_size=50257,
@@ -218,32 +233,43 @@ def main():
         dropout=args.dropout,
     )
     raw_model = AEON(cfg).to(device)
+    start_step = 0
+    best_val_ppl = float("inf")
+    resume_opt_state = None
+    has_opt_state = False
+    if args.resume and os.path.exists(args.resume):
+        ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
+        raw_model.load_state_dict(ckpt["model_state"])
+        start_step = int(ckpt.get("step", 0))
+        best_val_ppl = float(ckpt.get("val_ppl", float("inf")))
+        resume_opt_state = ckpt.get("opt_state", None)
+        has_opt_state = resume_opt_state is not None
+        log(f"RESUMED from {args.resume} at step={start_step} (best_val_ppl={best_val_ppl:.2f}, opt_state={has_opt_state})")
+
     train_model = torch.compile(raw_model, mode="default") if device.type == "cuda" else raw_model
     opt = torch.optim.AdamW(
         raw_model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.1, fused=(device.type == "cuda")
     )
+    if resume_opt_state is not None:
+        opt.load_state_dict(resume_opt_state)
+        del resume_opt_state
 
     log(
         f"AEON START | run={args.run} | params={raw_model.num_params:,} | "
         f"d={cfg.d_model} L={cfg.n_layers} attn_every={cfg.attn_every} W={cfg.window_size} "
-        f"sym={cfg.sym_init} deep_ro={cfg.deep_readout_init} bf16={use_bf16} | "
-        f"train_tokens={len(train_tok):,} val_chunks={len(val_ds)} ({len(val_tok):,} tokens)"
+        f"batch={args.batch} start_step={start_step} bf16={use_bf16} zero_worker_gpu_data=True | "
+        f"train_tokens={len(train_tok):,} val_chunks={n_val_chunks} ({len(val_tok):,} tokens)"
     )
 
-    best_val_ppl = float("inf")
     t0 = time.time()
-    data_iter = iter(train_dl)
     ce_accum = 0.0
 
-    for step in range(1, args.steps + 1):
-        try:
-            x, y = next(data_iter)
-        except StopIteration:
-            data_iter = iter(train_dl)
-            x, y = next(data_iter)
-        x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+    for step in range(start_step + 1, args.steps + 1):
+        x, y = sample_train_batch(train_tok, args.batch, args.seq_len)
 
         lr = get_lr(step, args.warmup, args.steps, args.lr)
+        if start_step > 0 and not has_opt_state and (step - start_step) <= args.reheat_steps:
+            lr = lr * (0.1 + 0.9 * (step - start_step) / max(1, args.reheat_steps))
         for pg in opt.param_groups:
             pg["lr"] = lr
         pw = get_ponder_weight(step, args)
@@ -261,7 +287,8 @@ def main():
             avg_ce = ce_accum / args.log_every
             ce_accum = 0.0
             elapsed = time.time() - t0
-            eta_h = (elapsed / step) * (args.steps - step) / 3600.0
+            steps_done = max(1, step - start_step)
+            eta_h = (elapsed / steps_done) * (args.steps - step) / 3600.0
             lyaps = diag["lyap_values"].tolist()
             log(
                 f"step={step}/{args.steps} loss={avg_ce:.4f} ppl={math.exp(min(avg_ce, 20.0)):.1f} "
@@ -270,7 +297,7 @@ def main():
             )
 
         if step % args.eval_every == 0:
-            ev = evaluate_full(raw_model, val_dl, device, use_bf16)
+            ev = evaluate_full(raw_model, val_tok, args.seq_len, use_bf16)
             log(
                 f"[EVAL] step={step} val_loss={ev['val_loss']:.4f} val_ppl={ev['val_ppl']:.2f} "
                 f"throat_k={ev['val_throat_steps']:.3f} k_std={ev['val_ponder_std']:.3f} "
@@ -288,6 +315,7 @@ def main():
                         "val_metrics": ev,
                         "cfg": cfg.to_dict(),
                         "model_state": raw_model.state_dict(),
+                        "opt_state": opt.state_dict(),
                         "damps": raw_model.get_damp_values(),
                     },
                     ckpt_path,
@@ -297,7 +325,7 @@ def main():
         if step % args.save_every == 0:
             ckpt_step = os.path.join(run_dir, f"aeon_step{step}.pt")
             torch.save(
-                {"step": step, "cfg": cfg.to_dict(), "model_state": raw_model.state_dict()},
+                {"step": step, "cfg": cfg.to_dict(), "model_state": raw_model.state_dict(), "opt_state": opt.state_dict()},
                 ckpt_step,
             )
 
