@@ -36,6 +36,9 @@ def get_args():
     p.add_argument("--sym-init", action="store_true")
     p.add_argument("--deep-readout", action="store_true")
     p.add_argument("--resid-n-layers", action="store_true")
+    p.add_argument("--proximal-eq", action="store_true")
+    p.add_argument("--theta-max-rad", type=float, default=0.5 * math.pi)
+    p.add_argument("--p-init-sin", type=float, default=0.0)
     p.add_argument("--seq-len", type=int, default=256)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -209,6 +212,9 @@ def main():
         sym_init=args.sym_init,
         deep_readout_init=args.deep_readout,
         resid_n_layers_init=args.resid_n_layers,
+        proximal_eq=args.proximal_eq,
+        theta_max_rad=args.theta_max_rad,
+        p_init_sin=args.p_init_sin,
         dropout=args.dropout,
     )
     raw_model = AEON(cfg).to(device)

@@ -76,6 +76,10 @@ class AEONConfig:
         sym_init: bool = False,
         deep_readout_init: bool = False,
         resid_n_layers_init: bool = False,
+        # v0.3 Anchored Proximal GENERIC Equilibrium + Bounded SO(2) Gauge
+        proximal_eq: bool = False,
+        theta_max_rad: float = 0.5 * math.pi,
+        p_init_sin: float = 0.0,
         # Readout
         ce_chunk_size: int = 1024,
     ):
@@ -103,6 +107,9 @@ class AEONConfig:
         self.sym_init = sym_init
         self.deep_readout_init = deep_readout_init
         self.resid_n_layers_init = resid_n_layers_init
+        self.proximal_eq = proximal_eq
+        self.theta_max_rad = theta_max_rad
+        self.p_init_sin = p_init_sin
         self.ce_chunk_size = ce_chunk_size
 
     def to_dict(self) -> Dict:
@@ -462,7 +469,7 @@ class AEONBlock(nn.Module):
         nc = self.norm_c(C)
         np_ = self.norm_p(P)
         ctrl = self.couple_proj(torch.cat([nc, np_], dim=-1)) + self.surp_mod(e_prev)
-        theta = 0.5 * math.pi * torch.tanh(ctrl[..., 0:1])
+        theta = self.cfg.theta_max_rad * torch.tanh(ctrl[..., 0:1])
         phi = 0.5 * math.pi * torch.sigmoid(ctrl[..., 1:2])
 
         cos_t, sin_t = torch.cos(theta), torch.sin(theta)
@@ -486,7 +493,10 @@ class AEONBlock(nn.Module):
             # Outer boundary block: 1 crisp GENERIC dissipative settling pass
             h_ffn = self.norm_ffn(P_mid) + guide_scale * nc_rot
             ffn_out = self.drop(self.ffn(h_ffn))
-            P_out = (1.0 - 0.15 * damp) * P_mid + eta * ffn_out
+            if self.cfg.proximal_eq:
+                P_out = P_mid + eta * ffn_out
+            else:
+                P_out = (1.0 - 0.15 * damp) * P_mid + eta * ffn_out
             lyap_log = self._safe_contraction(P_out, P_mid)
             metrics = {
                 "lyap_mean": lyap_log.detach().mean(),
@@ -511,8 +521,11 @@ class AEONBlock(nn.Module):
         for k in range(self.inner_steps):
             h_ffn = (self.norm_ffn(p_curr) + guide_scale * nc_rot) * self.step_scale[k]
             ffn_out = self.drop(self.ffn(h_ffn))
-            # Damped Picard equilibrium step conditioned by sequence innovation y_seq
-            p_next = (1.0 - damp) * p_curr + eta * (ffn_out + 0.25 * y_seq)
+            # Anchored proximal GENERIC step preserves P_mid residual highway across arbitrary K
+            if self.cfg.proximal_eq:
+                p_next = (1.0 - damp) * p_curr + damp * P_mid + eta * (ffn_out + 0.25 * y_seq)
+            else:
+                p_next = (1.0 - damp) * p_curr + eta * (ffn_out + 0.25 * y_seq)
             lyap_k = self._safe_contraction(p_next, p_curr)
             state_list.append(p_next)
             lyap_steps.append(lyap_k.detach().mean())
@@ -663,7 +676,12 @@ class AEON(nn.Module):
     def forward_features(self, tokens: torch.Tensor) -> Tuple[torch.Tensor, Dict]:
         B, T = tokens.shape
         emb = self.drop(self.embed(tokens))
-        if self.cfg.sym_init:
+        if self.cfg.p_init_sin > 0.0:
+            s_p = self.cfg.p_init_sin
+            s_c = math.sqrt(max(0.0, 1.0 - s_p * s_p))
+            C = emb * s_c
+            P = emb * s_p
+        elif self.cfg.sym_init:
             scale = 1.0 / math.sqrt(2.0)
             C = emb * scale
             P = emb * scale
