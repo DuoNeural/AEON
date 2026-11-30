@@ -47,6 +47,7 @@ def get_args():
     p.add_argument("--ponder-warmup-end", type=int, default=5000)
     p.add_argument("--ponder-max-weight", type=float, default=0.015)
     p.add_argument("--dropout", type=float, default=0.1)
+    p.add_argument("--weight-decay", type=float, default=0.1)
     p.add_argument("--eval-every", type=int, default=500)
     p.add_argument("--save-every", type=int, default=10000)
     p.add_argument("--log-every", type=int, default=100)
@@ -248,7 +249,7 @@ def main():
 
     train_model = torch.compile(raw_model, mode="default") if device.type == "cuda" else raw_model
     opt = torch.optim.AdamW(
-        raw_model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.1, fused=(device.type == "cuda")
+        raw_model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=args.weight_decay, fused=(device.type == "cuda")
     )
     if resume_opt_state is not None:
         opt.load_state_dict(resume_opt_state)
