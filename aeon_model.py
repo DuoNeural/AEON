@@ -80,6 +80,7 @@ class AEONConfig:
         proximal_eq: bool = False,
         theta_max_rad: float = 0.5 * math.pi,
         p_init_sin: float = 0.0,
+        readout_dropout: bool = False,
         # Readout
         ce_chunk_size: int = 1024,
     ):
@@ -110,6 +111,7 @@ class AEONConfig:
         self.proximal_eq = proximal_eq
         self.theta_max_rad = theta_max_rad
         self.p_init_sin = p_init_sin
+        self.readout_dropout = readout_dropout
         self.ce_chunk_size = ce_chunk_size
 
     def to_dict(self) -> Dict:
@@ -725,6 +727,8 @@ class AEON(nn.Module):
             + w[4] * t2
         )
         hidden = self.norm_out(hidden)
+        if self.cfg.readout_dropout:
+            hidden = self.drop(hidden)
 
         lyap_tensor = torch.stack(layer_lyaps)
         steps_tensor = torch.stack(layer_steps)

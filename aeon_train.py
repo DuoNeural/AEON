@@ -39,6 +39,7 @@ def get_args():
     p.add_argument("--proximal-eq", action="store_true")
     p.add_argument("--theta-max-rad", type=float, default=0.5 * math.pi)
     p.add_argument("--p-init-sin", type=float, default=0.0)
+    p.add_argument("--readout-dropout", action="store_true")
     p.add_argument("--seq-len", type=int, default=256)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -231,6 +232,7 @@ def main():
         proximal_eq=args.proximal_eq,
         theta_max_rad=args.theta_max_rad,
         p_init_sin=args.p_init_sin,
+        readout_dropout=args.readout_dropout,
         dropout=args.dropout,
     )
     raw_model = AEON(cfg).to(device)
