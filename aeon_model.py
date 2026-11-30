@@ -440,7 +440,11 @@ class AEONBlock(nn.Module):
         self.drop = nn.Dropout(cfg.dropout)
 
         # AdS c_7 initialized thermodynamic damping + step gain
-        c7_val = DEFAULT_ADS_C7_12L[layer_idx] if layer_idx < len(DEFAULT_ADS_C7_12L) else 0.35
+        if cfg.n_layers == len(DEFAULT_ADS_C7_12L):
+            c7_val = DEFAULT_ADS_C7_12L[layer_idx]
+        else:
+            u = layer_idx / max(cfg.n_layers - 1, 1)
+            c7_val = 0.26 + 0.22 * ((2.0 * abs(u - 0.5)) ** 1.4)
         # Boundary has higher cooling (crystallizes fast); throat stays warmer/plastic
         init_damp_logit = math.log(max(min(c7_val, 0.8), 0.1) / (1.0 - max(min(c7_val, 0.8), 0.1)))
         self.damp_logit = nn.Parameter(torch.tensor(init_damp_logit))

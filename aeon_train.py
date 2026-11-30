@@ -29,6 +29,8 @@ def get_args():
     p.add_argument("--steps", type=int, default=50000)
     p.add_argument("--d-model", type=int, default=384)
     p.add_argument("--n-layers", type=int, default=12)
+    p.add_argument("--throat-start", type=int, default=4)
+    p.add_argument("--throat-end", type=int, default=8)
     p.add_argument("--n-heads", type=int, default=6)
     p.add_argument("--d-ff", type=int, default=896)
     p.add_argument("--attn-every", type=int, default=3)
@@ -222,6 +224,8 @@ def main():
         vocab_size=50257,
         d_model=args.d_model,
         n_layers=args.n_layers,
+        throat_start=args.throat_start,
+        throat_end=args.throat_end,
         n_heads=args.n_heads,
         d_ff=args.d_ff,
         attn_every=args.attn_every,
