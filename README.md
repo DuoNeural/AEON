@@ -73,6 +73,17 @@ While `VANTA` tests whether non-differentiable Euclidean Lyapunov early-exit loo
 | **`AEON v2.9`** | `40.75M` | RTX 5060 (`GPU 1`) | **`109.91`** (`best@6.6k`, **`110.04`** probe), `110.32` (`7.5k`) | **`98.22 → 98.35 → 98.67 → 99.19`** (**ALL `<100`**, `+0.98%`) | **SUB-110 SHATTERED (`109.91`, `-85.72` vs `VANTA v0.1`!):** `batch=32 [16×2], drop=0.53, wd=0.38`: 3rd consecutive **`M_eff = 0` superfluid (`[]` zero solitons!)** (`L00–15 PR_rel = 0.433–0.908`), **SUB-100 across every context `T=256..2048`**, `L05–06 cfrac=0.187/0.197`, `corr(k,ent)=+0.1555`! |
 | **`AEON v3.0`** | `40.75M` | RTX 5060 (`GPU 1`) | *Running (`batch=32 [16×2], lr=1.6e-3, drop=0.56, wd=0.42`, `7.5k`)* | *Pending `7.5k` probe* | **Chasing `~105` PPL on `M_eff=0` (`batch=32`):** Steps `drop=0.56, wd=0.42` (`+0.03/+0.04` over `v2.9`) to squeeze `train_ppl=26.4` memorization even tighter! |
 
+---
+
+## Clean 1-Epoch `WT103` Generalization Regime (`12GB RTX 5070`, `0`-Leakage Verified)
+
+> Kept strictly separate from repeated `2.4M`-token `WT2` runs above. Trained on `/workspace/aeon_wt103` (`26,396` articles / `106,145,050` tokens built from `wikitext-103-raw-v1` train after purging **`3,048` articles** sharing any stride-1 `12`-gram with `wt2_val.pt`; exhaustive stride-1 `16`-gram audit = **`0` leaks**), evaluated on the exact same **`FULL_248k` non-overlapping `wt2_val.pt`** benchmark (`970` chunks).
+
+| Run | Params | Hardware | Token Budget (`Epoch`) | `FULL_248k` Val PPL (`T=256`) | Context Extrapolation (`T=256→2048` matched `last-64`) | Key Emergent Physics |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`AEON wt103_e1`** | `40.75M` | RTX 5070 (`GPU 1`) | `81.92M` (`0.77 ep`, `10k`) | **`55.92`** (`@10k`, **`55.95`** probe) | **`45.80 → 45.59 → 45.53 → 45.83`** (`-0.59% @ 4×`, **`+0.06% @ 8×`**!) | **Zero-Overfit Generalization (`train=51.3 / val=55.92`):** Self-organizes an **alternating Delta/Attn `[CFRAC]` braid** (`Delta=0.074–0.395`, `Attn=0.570–0.705`), **`L00–L08` compact upstream manifold (`PR_rel=0.010..0.241`) → `L09–L15` wide semantic fluid (`PR_rel=0.358..0.580`)**! |
+| **`AEON wt103_72M`** | `72.18M` | RTX 5070 (`GPU 1`) | *Running (`d=512, L=16, d_ff=1024, 81.92M tok`, `10k`)* | *Pending `10k` probe* | *Pending `10k` probe* | **Iso-Token Capacity Scaling Test (`40.75M → 72.18M`):** Fixed `81.92M` unseen tokens (`batch=8×4`, `lr=1.25e-3`, `drop=0.05`, `wd=0.10`) on clean `0`-leakage `WT103`. |
+
 ### Key `AEON v0.3` Probe Breakthrough (`probe_v03_vs_vanta.json`)
 1. **Spontaneous `M_eff = 2` Topological Soliton Bundles Emerged:** Once Anchored Proximal Equilibrium + bounded `|θ| ≤ π/4` decoupled `(C, P)` across all `12` layers (`PR(P_l) != PR(C_{l+1})`), **two crisp soliton bundles** (`PR_rel < 0.35`) self-organized: **Upstream `{L0, L1}` (`PR_rel = 0.239, 0.202`) + Terminal `{L10, L11}` (`PR_rel = 0.286, 0.305`)**, directly mirroring `VANTA`’s `{L0} + {L10, L11}` `M_eff = 2` topology!
 2. **`T = 2048` (`8×` Length) Strictly Outperforms `T = 256`:** On matched-target `last-64` spans, `AEON v0.3` improved monotonically from **`201.28` (`T=256`) → `199.58` (`T=512`) → `199.97` (`T=1024`) → `199.84` (`T=2048`)** (`-0.71%` gain at `8×` beyond training context).
