@@ -44,6 +44,7 @@ def get_args():
     p.add_argument("--readout-dropout", action="store_true")
     p.add_argument("--seq-len", type=int, default=256)
     p.add_argument("--batch", type=int, default=4)
+    p.add_argument("--grad-accum", type=int, default=1)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--warmup", type=int, default=1000)
     p.add_argument("--ponder-warmup-start", type=int, default=2000)
@@ -261,10 +262,11 @@ def main():
         opt.load_state_dict(resume_opt_state)
         del resume_opt_state
 
+    grad_accum = max(1, args.grad_accum)
     log(
         f"AEON START | run={args.run} | params={raw_model.num_params:,} | "
         f"d={cfg.d_model} L={cfg.n_layers} attn_every={cfg.attn_every} W={cfg.window_size} "
-        f"batch={args.batch} start_step={start_step} bf16={use_bf16} zero_worker_gpu_data=True | "
+        f"batch={args.batch}x{grad_accum} start_step={start_step} bf16={use_bf16} zero_worker_gpu_data=True | "
         f"train_tokens={len(train_tok):,} val_chunks={n_val_chunks} ({len(val_tok):,} tokens)"
     )
 
@@ -272,8 +274,6 @@ def main():
     ce_accum = 0.0
 
     for step in range(start_step + 1, args.steps + 1):
-        x, y = sample_train_batch(train_tok, args.batch, args.seq_len)
-
         lr = get_lr(step, args.warmup, args.steps, args.lr)
         if start_step > 0 and not has_opt_state and (step - start_step) <= args.reheat_steps:
             lr = lr * (0.1 + 0.9 * (step - start_step) / max(1, args.reheat_steps))
@@ -282,13 +282,17 @@ def main():
         pw = get_ponder_weight(step, args)
 
         opt.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-            _, ce_loss, diag = train_model(x, y, return_logits=True)
-            loss = ce_loss + pw * diag["ponder_loss"]
-        loss.backward()
+        ce_step = 0.0
+        for _ in range(grad_accum):
+            x, y = sample_train_batch(train_tok, args.batch, args.seq_len)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                _, ce_loss, diag = train_model(x, y, return_logits=True)
+                loss = (ce_loss + pw * diag["ponder_loss"]) / grad_accum
+            loss.backward()
+            ce_step += ce_loss.item() / grad_accum
         torch.nn.utils.clip_grad_norm_(raw_model.parameters(), 1.0)
         opt.step()
-        ce_accum += ce_loss.item()
+        ce_accum += ce_step
 
         if step % args.log_every == 0:
             avg_ce = ce_accum / args.log_every
