@@ -137,6 +137,7 @@ def sample_train_batch(train_tok: torch.Tensor, batch: int, seq_len: int) -> tup
 @torch.no_grad()
 def evaluate_full(model: AEON, val_tok: torch.Tensor, seq_len: int, use_bf16: bool, eval_batch: int = 8):
     model.eval()
+    eval_batch = max(1, min(eval_batch, 2048 // max(1, seq_len)))
     n_chunks = max(0, (val_tok.numel() - 1) // seq_len)
     total_loss = 0.0
     total_chunks = 0
@@ -155,8 +156,9 @@ def evaluate_full(model: AEON, val_tok: torch.Tensor, seq_len: int, use_bf16: bo
         x = x_all[start:end]
         y = y_all[start:end]
         bsz = end - start
+        need_logits = len(k_all) < 16
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-            logits, ce_loss, diag = model(x, y, return_logits=True)
+            logits, ce_loss, diag = model(x, y, return_logits=need_logits)
         total_loss += ce_loss.item() * bsz
         total_chunks += bsz
         for i, lv in enumerate(diag["lyap_values"].tolist()):
@@ -165,7 +167,7 @@ def evaluate_full(model: AEON, val_tok: torch.Tensor, seq_len: int, use_bf16: bo
             cfrac_acc[i] += cf * bsz
         k_acc += float(diag["avg_steps"].item()) * bsz
         throat_k_acc += float(diag["throat_avg_steps"].item()) * bsz
-        if len(k_all) < 16:
+        if need_logits:
             tok_ce = F.cross_entropy(logits.view(-1, model.cfg.vocab_size), y.view(-1), reduction="none").view_as(y)
             k_all.append(diag["k_bar_tokens"].cpu())
             surp_all.append(diag["surprise_tokens"].cpu())
