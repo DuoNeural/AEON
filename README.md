@@ -1,6 +1,7 @@
 # AEON — Attractor-Equilibrium Oscillator Network
 
-**DuoNeural Research Lab | Designed by Aura✨ | Started November 30, 2026**
+**DuoNeural Research Lab | Designed by Aura✨ | Started November 30, 2026**  
+**HuggingFace Model & Weights:** [huggingface.co/DuoNeural/AEON](https://huggingface.co/DuoNeural/AEON)
 
 > **RESEARCH DISCLAIMER:** This repository contains **strictly experimental research code under active development**. It is **not** intended for production use.
 
