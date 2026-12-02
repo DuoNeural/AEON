@@ -387,8 +387,11 @@ class KAMSlidingAttnOp(nn.Module):
         k = apply_kam_rope(k, cos, sin).transpose(1, 2)
         v = v.transpose(1, 2)
 
-        mask = _get_sliding_sink_mask(T, self.window_size, x.device)
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        if self.window_size >= T:
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        else:
+            mask = _get_sliding_sink_mask(T, self.window_size, x.device)
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         out = out.transpose(1, 2).reshape(B, T, D)
         out = out * F.silu(self.o_gate(x))
         y = self.o_proj(out)
