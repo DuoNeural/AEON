@@ -35,6 +35,8 @@ def get_args():
     p.add_argument("--d-ff", type=int, default=896)
     p.add_argument("--attn-every", type=int, default=3)
     p.add_argument("--window-size", type=int, default=128)
+    p.add_argument("--delta-chunk-size", type=int, default=64)
+    p.add_argument("--compile-mode", type=str, choices=["model", "blocks", "none"], default="model")
     p.add_argument("--sym-init", action="store_true")
     p.add_argument("--deep-readout", action="store_true")
     p.add_argument("--resid-n-layers", action="store_true")
@@ -233,6 +235,7 @@ def main():
         d_ff=args.d_ff,
         attn_every=args.attn_every,
         window_size=args.window_size,
+        delta_chunk_size=args.delta_chunk_size,
         sym_init=args.sym_init,
         deep_readout_init=args.deep_readout,
         resid_n_layers_init=args.resid_n_layers,
@@ -256,7 +259,14 @@ def main():
         has_opt_state = resume_opt_state is not None
         log(f"RESUMED from {args.resume} at step={start_step} (best_val_ppl={best_val_ppl:.2f}, opt_state={has_opt_state})")
 
-    train_model = torch.compile(raw_model, mode="default") if device.type == "cuda" else raw_model
+    if device.type == "cuda" and args.compile_mode == "model":
+        train_model = torch.compile(raw_model, mode="default")
+    elif device.type == "cuda" and args.compile_mode == "blocks":
+        for layer in raw_model.layers:
+            layer.compile(mode="default")
+        train_model = raw_model
+    else:
+        train_model = raw_model
     opt = torch.optim.AdamW(
         raw_model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=args.weight_decay, fused=(device.type == "cuda")
     )
@@ -288,7 +298,7 @@ def main():
         for _ in range(grad_accum):
             x, y = sample_train_batch(train_tok, args.batch, args.seq_len)
             with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                _, ce_loss, diag = train_model(x, y, return_logits=True)
+                _, ce_loss, diag = train_model(x, y, return_logits=False)
                 loss = (ce_loss + pw * diag["ponder_loss"]) / grad_accum
             loss.backward()
             ce_step += ce_loss.item() / grad_accum
