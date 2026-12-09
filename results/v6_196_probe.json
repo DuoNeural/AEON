@@ -1,0 +1,233 @@
+{
+  "ckpt": "runs/v6_196/aeon_best.pt",
+  "step": 4350,
+  "full_nonoverlap_val_ppl": 105.10895016476714,
+  "full_nonoverlap_val_loss": 4.6549974328181785,
+  "ponder": {
+    "mean": 2.1288135051727295,
+    "std": 0.11552144587039948,
+    "corr_k_surp": -0.29770195484161377,
+    "corr_k_entropy": 0.1507348120212555,
+    "corr_k_ce": 0.09612855315208435
+  },
+  "soliton_layers_pr_rel_lt_0.35": [],
+  "layer_table": [
+    {
+      "layer": 0,
+      "kind": "Delta",
+      "throat": false,
+      "lyap": -1.3482264280319214,
+      "cfrac": 0.772883415222168,
+      "steps": 1.0,
+      "pr_p_raw": 267.5605850510955,
+      "pr_p_rel": 0.6967723569038945,
+      "pr_c_raw": 226.1670771568795,
+      "soliton": false
+    },
+    {
+      "layer": 1,
+      "kind": "Attn",
+      "throat": false,
+      "lyap": -1.4261808395385742,
+      "cfrac": 0.4318390488624573,
+      "steps": 1.0,
+      "pr_p_raw": 304.6724830138271,
+      "pr_p_rel": 0.7934179245151748,
+      "pr_c_raw": 219.16563968960506,
+      "soliton": false
+    },
+    {
+      "layer": 2,
+      "kind": "Delta",
+      "throat": false,
+      "lyap": -1.8450554609298706,
+      "cfrac": 0.5198963284492493,
+      "steps": 1.0,
+      "pr_p_raw": 305.17407153209325,
+      "pr_p_rel": 0.7947241446148262,
+      "pr_c_raw": 256.0055664758989,
+      "soliton": false
+    },
+    {
+      "layer": 3,
+      "kind": "Attn",
+      "throat": false,
+      "lyap": -1.5833715200424194,
+      "cfrac": 0.3397034704685211,
+      "steps": 1.0,
+      "pr_p_raw": 302.8885069585014,
+      "pr_p_rel": 0.7887721535377641,
+      "pr_c_raw": 267.01333324842847,
+      "soliton": false
+    },
+    {
+      "layer": 4,
+      "kind": "Delta",
+      "throat": false,
+      "lyap": -1.2374401092529297,
+      "cfrac": 0.317768394947052,
+      "steps": 1.0,
+      "pr_p_raw": 345.6082417922675,
+      "pr_p_rel": 0.9000214630006966,
+      "pr_c_raw": 265.1729173961089,
+      "soliton": false
+    },
+    {
+      "layer": 5,
+      "kind": "Attn",
+      "throat": false,
+      "lyap": -1.7338392734527588,
+      "cfrac": 0.2017030417919159,
+      "steps": 1.0,
+      "pr_p_raw": 327.02500357710744,
+      "pr_p_rel": 0.8516276134820506,
+      "pr_c_raw": 267.8080567143547,
+      "soliton": false
+    },
+    {
+      "layer": 6,
+      "kind": "Delta",
+      "throat": true,
+      "lyap": -2.03818941116333,
+      "cfrac": 0.27255067229270935,
+      "steps": 2.1242923736572266,
+      "pr_p_raw": 314.97994880716493,
+      "pr_p_rel": 0.820260283351992,
+      "pr_c_raw": 341.00253453952246,
+      "soliton": false
+    },
+    {
+      "layer": 7,
+      "kind": "Attn",
+      "throat": true,
+      "lyap": -2.3765487670898438,
+      "cfrac": 0.773841142654419,
+      "steps": 2.1486682891845703,
+      "pr_p_raw": 305.43250696137716,
+      "pr_p_rel": 0.795397153545253,
+      "pr_c_raw": 320.4305322751798,
+      "soliton": false
+    },
+    {
+      "layer": 8,
+      "kind": "Delta",
+      "throat": true,
+      "lyap": -1.6459131240844727,
+      "cfrac": 0.8924044370651245,
+      "steps": 2.1057357788085938,
+      "pr_p_raw": 288.2078446451221,
+      "pr_p_rel": 0.7505412620966722,
+      "pr_c_raw": 317.7330032283747,
+      "soliton": false
+    },
+    {
+      "layer": 9,
+      "kind": "Attn",
+      "throat": true,
+      "lyap": -2.6452627182006836,
+      "cfrac": 0.6487857103347778,
+      "steps": 2.1273398399353027,
+      "pr_p_raw": 316.9454369195106,
+      "pr_p_rel": 0.8253787419778922,
+      "pr_c_raw": 309.53848434203405,
+      "soliton": false
+    },
+    {
+      "layer": 10,
+      "kind": "Delta",
+      "throat": false,
+      "lyap": -2.161886215209961,
+      "cfrac": 0.8194335699081421,
+      "steps": 1.0,
+      "pr_p_raw": 277.96161228141807,
+      "pr_p_rel": 0.7238583653161929,
+      "pr_c_raw": 318.8553503699485,
+      "soliton": false
+    },
+    {
+      "layer": 11,
+      "kind": "Attn",
+      "throat": false,
+      "lyap": -2.9919562339782715,
+      "cfrac": 0.6285499930381775,
+      "steps": 1.0,
+      "pr_p_raw": 312.1819062611709,
+      "pr_p_rel": 0.8129737142217993,
+      "pr_c_raw": 313.6548298805047,
+      "soliton": false
+    },
+    {
+      "layer": 12,
+      "kind": "Delta",
+      "throat": false,
+      "lyap": -1.9538754224777222,
+      "cfrac": 0.8817429542541504,
+      "steps": 1.0,
+      "pr_p_raw": 294.689330928279,
+      "pr_p_rel": 0.7674201326257265,
+      "pr_c_raw": 316.86276631653146,
+      "soliton": false
+    },
+    {
+      "layer": 13,
+      "kind": "Attn",
+      "throat": false,
+      "lyap": -2.485020160675049,
+      "cfrac": 0.7443640828132629,
+      "steps": 1.0,
+      "pr_p_raw": 282.5574791709597,
+      "pr_p_rel": 0.7358267686743742,
+      "pr_c_raw": 327.98197370436,
+      "soliton": false
+    },
+    {
+      "layer": 14,
+      "kind": "Delta",
+      "throat": false,
+      "lyap": -1.9576267004013062,
+      "cfrac": 0.8297049403190613,
+      "steps": 1.0,
+      "pr_p_raw": 287.95529458480667,
+      "pr_p_rel": 0.7498835796479341,
+      "pr_c_raw": 317.4109264678005,
+      "soliton": false
+    },
+    {
+      "layer": 15,
+      "kind": "Attn",
+      "throat": false,
+      "lyap": -2.244093656539917,
+      "cfrac": 0.8148927688598633,
+      "steps": 1.0,
+      "pr_p_raw": 300.0109545623954,
+      "pr_p_rel": 0.781278527506238,
+      "pr_c_raw": 313.66199576567567,
+      "soliton": false
+    }
+  ],
+  "length_extrapolation_last64": {
+    "256": {
+      "last64_loss": 4.518229166666667,
+      "last64_ppl": 91.67311634647504
+    },
+    "512": {
+      "last64_loss": 4.478515625,
+      "last64_ppl": 88.10379649209675
+    },
+    "1024": {
+      "last64_loss": 4.4453125,
+      "last64_ppl": 85.2265069597304
+    },
+    "2048": {
+      "last64_loss": 4.43359375,
+      "last64_ppl": 84.2335880783952
+    }
+  },
+  "vanta_fair_comparison": {
+    "vanta_ckpt": "/workspace/vanta_runs/v0_1/vanta_best.pt",
+    "vanta_step": 30500,
+    "vanta_reported_slice_ppl": 130.32045953320375,
+    "vanta_full_nonoverlap_val_ppl": 198.28665232790212,
+    "vanta_full_nonoverlap_val_loss": 5.28971372276056
+  }
+}
